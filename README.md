@@ -31,7 +31,7 @@ This repository is one of four that make up the tuxifier installer:
 3. The `initqueue` hooks run. `defer-root-wait.sh` cancels the wait for the root device, which, possibly, does not exist yet. `mount-conda-squashfs.sh` mounts the squashfs read-only on `/local/conda/envs/python-nest`.
 4. The `pre-mount` hook `wait_for_ansible_finished.sh` stops the boot. Every 5 seconds it writes a line to `/dev/console` with the uptime and the contents of `/tmp/message`, if that file exists.
 5. Ansible connects over ssh as root and uses the python interpreter of the mounted environment to partition the disks and install the OS. [tuxifier](https://github.com/Geertsky/tuxifier) writes its progress to `/tmp/message`.
-6. When the playbook is done it creates the file `/tmp/ansible-finished`. The boot continues. With `continue_install: false` tuxifier has installed a `pre-pivot` hook that powers the machine off. With `continue_install: true` the boot goes on into the installed system. See the `continue_install` variable of [tuxifier](https://github.com/Geertsky/tuxifier).
+6. When the playbook is done it creates the file `/tmp/ansible-finished`. The boot continues. With `ansible_tuxifier__continue_install: false` tuxifier has installed a `pre-pivot` hook that powers the machine off. With `ansible_tuxifier__continue_install: true` the boot goes on into the installed system. See the `ansible_tuxifier__continue_install` variable of [tuxifier](https://github.com/Geertsky/tuxifier).
 7. The `cleanup` hook `umount-python-nest.sh` unmounts the squashfs, and dracut mounts the root filesystem (`root=`) and switches to it.
 
 The module is not enabled by default: it has to be requested with `-a incubator`.
@@ -102,7 +102,7 @@ sudo lsinitrd incubator-initramfs-$(uname -r).img | grep authorized_keys
 
 The `lsinitrd` line shows that `root/.ssh/authorized_keys` is in the image. A key can be in the image and still be refused when the root account is locked (`!`) in `/etc/shadow`; see the FAQ of dracut-sshd.
 
-The `authorized_keys` of the initramfs are also added to the root user of the installed system by [tuxifier](https://github.com/Geertsky/tuxifier), together with the keys from its `root_authorized_keys` variable.
+The `authorized_keys` of the initramfs are also added to the root user of the installed system by [tuxifier](https://github.com/Geertsky/tuxifier), together with the keys from its `ansible_tuxifier__root_authorized_keys` variable.
 
 **Host keys.** The ssh host keys of the build system are copied into the image: `/etc/ssh/dracut_ssh_host_*_key` if they exist, otherwise `/etc/ssh/ssh_host_*_key`. Every machine booted from the image has that identity. Anyone who can read the image can read the private keys, and an ssh client that connected to another image from the same build system sees the same host key.
 
