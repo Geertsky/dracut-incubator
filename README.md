@@ -69,6 +69,10 @@ The `incubator` module pulls in the dracut modules below. They are needed to sup
 | `crypt`       | The kernel modules and libraries for LUKS | LUKS encrypted volumes |
 | `mdraid`      | `mdadm`, the md udev rules (`63-md-raid-arrays.rules`, `64-md-raid-assembly.rules`) and the `raid*` and `dm-raid` kernel modules | md RAID (`type: raid`, or `raid_level` on an `lvm` pool) and LVM RAID volumes |
 
+The module itself also installs `chroot` (the dracut of Fedora does not, the tuxifier role needs it), `chmod`, `date`, `dirname` and `ldconfig`.
+
+On Fedora the dracut module `network` needs the packages `dracut-network` and `dhcp-client` on the system the initramfs is built on, else `dracut` stops with `Module 'incubator' depends on module 'network', which can't be installed`. On Rocky Linux, AlmaLinux and RHEL `dracut-network` brings them.
+
 `mdadm` has to be installed on the system the initramfs is built on. Without it `dracut` stops with `dracut module 'incubator' depends on 'mdraid', which can't be installed`. Without the md udev rules the storage role fails with `mdadm: /dev/vdX is busy - skipping`.
 
 >[!NOTE]

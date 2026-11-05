@@ -25,6 +25,7 @@ install() {
   inst /usr/bin/dirname
   inst chmod
   inst date
+  inst chroot # the dracut of fedora does not install it, the role needs it
   inst ldconfig # required for library resolution python ctypes.util
 
   # glibc installation
