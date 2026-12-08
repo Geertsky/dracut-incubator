@@ -3,8 +3,9 @@ This [dracut](https://dracut.wiki.kernel.org/index.php/Main_Page) module is crea
 
 It features the following:
 * It depends on the [dracut-sshd](https://github.com/gsauthof/dracut-sshd) module, and on the dracut modules `network`, `mdraid` and `crypt`.
+* dracut discovers the storage in the initial ramdisk: it assembles md RAID arrays, activates LVM volume groups and unlocks LUKS devices.
 * It includes a `python` [conda](https://conda-forge.org/docs/) environment with support for [linux-system-roles.storage](https://github.com/linux-system-roles/storage) and some other basic tools in the initial ramdisk. By packaging a conda environment. (See: [python-nest](https://github.com/Geertsky/python-nest))
-* It pauses the boot process just before the root filesystem gets mounted _(dracut `pre-mount` hook)_
+* It holds the boot in the dracut `initqueue`, before the root filesystem gets mounted, until Ansible is done.
 
 This combination makes it possible to use [ansible](https://docs.ansible.com/) to:
 * partition (a) disk(s)
@@ -28,10 +29,10 @@ This repository is one of four that make up the tuxifier installer:
 
 1. The `dracut-incubator` module depends on and installs the `python-nest.squashfs` conda environment. The build system supplies the ssh host keys and the `authorized_keys` of the initramfs, see [SSH access](#ssh-access).
 2. The machine boots the initramfs with its kernel. The network is brought up (`rd.neednet=1`) and `sshd` starts.
-3. The `initqueue` hooks run. `defer-root-wait.sh` cancels the wait for the root device, which, possibly, does not exist yet. `mount-conda-squashfs.sh` mounts the squashfs read-only on `/local/conda/envs/python-nest`.
-4. The `pre-mount` hook `wait_for_ansible_finished.sh` stops the boot. Every 5 seconds it writes a line to `/dev/console` with the uptime and the contents of `/tmp/message`, if that file exists.
+3. The `initqueue` starts. `mount-conda-squashfs.sh` mounts the squashfs read-only on `/local/conda/envs/python-nest`. With `rd.auto` dracut assembles and activates the storage and asks for the passphrases of the LUKS devices.
+4. The `initqueue/finished` hook `wait-for-ansible-initqueue.sh` keeps the `initqueue` running until Ansible is done. While dracut has no storage work left it touches `/run/incubator-storage-ready`. At most every 5 seconds it writes a line to `/dev/console` with the uptime and the contents of `/tmp/message`, if that file exists.
 5. Ansible connects over ssh as root and uses the python interpreter of the mounted environment to partition the disks and install the OS. [tuxifier](https://github.com/Geertsky/tuxifier) writes its progress to `/tmp/message`.
-6. When the playbook is done it creates the file `/tmp/ansible-finished`. The boot continues. With `ansible_tuxifier__continue_install: false` tuxifier has installed a `pre-pivot` hook that powers the machine off. With `ansible_tuxifier__continue_install: true` the boot goes on into the installed system. See the `ansible_tuxifier__continue_install` variable of [tuxifier](https://github.com/Geertsky/tuxifier).
+6. When the playbook is done it creates the file `/tmp/ansible-finished`. The boot continues as soon as the root device (`root=`) exists too. With `ansible_tuxifier__continue_install: false` tuxifier has installed a `pre-pivot` hook that powers the machine off. With `ansible_tuxifier__continue_install: true` the boot goes on into the installed system. See the `ansible_tuxifier__continue_install` variable of [tuxifier](https://github.com/Geertsky/tuxifier).
 7. The `cleanup` hook `umount-python-nest.sh` unmounts the squashfs, and dracut mounts the root filesystem (`root=`) and switches to it.
 
 The module is not enabled by default: it has to be requested with `-a incubator`.
@@ -55,7 +56,7 @@ Without the squashfs `dracut` stops with `Missing …/94incubator/python-nest.sq
 The initramfs image can be built using the following command:
 
 ```
-sudo dracut -NM -a "incubator" incubator-initramfs-$(uname -r).img $(uname -r)
+sudo dracut -NM -a "incubator" --kernel-cmdline "rd.auto rd.retry=18000 rd.timeout=0" incubator-initramfs-$(uname -r).img $(uname -r)
 ```
 
 The build is not meant for a host-only initramfs, hence `-N`. Prebuilt images are listed in the [tuxifier-playbook](https://github.com/Geertsky/tuxifier-playbook) repository.
@@ -66,17 +67,19 @@ The `incubator` module pulls in the dracut modules below. They are needed to sup
 |---------------|------|---------|
 | `sshd`        | `sshd`, the ssh host keys and `authorized_keys` | Logging in from the Ansible controller |
 | `network`     | The network configuration | `rd.neednet=1` and the `ip=` arguments |
-| `crypt`       | The kernel modules and libraries for LUKS | LUKS encrypted volumes |
+| `crypt`       | The kernel modules, libraries and udev rules for LUKS | LUKS encrypted volumes |
 | `mdraid`      | `mdadm`, the md udev rules (`63-md-raid-arrays.rules`, `64-md-raid-assembly.rules`) and the `raid*` and `dm-raid` kernel modules | md RAID (`type: raid`, or `raid_level` on an `lvm` pool) and LVM RAID volumes |
+
+dracut adds its `lvm` module when `lvm2` is installed on the build system; it is needed for LVM.
 
 The module itself also installs `chroot` (the dracut of Fedora does not, the tuxifier role needs it), `chmod`, `date`, `dirname` and `ldconfig`.
 
 On Fedora the dracut module `network` needs the packages `dracut-network` and `dhcp-client` on the system the initramfs is built on, else `dracut` stops with `Module 'incubator' depends on module 'network', which can't be installed`. On Rocky Linux, AlmaLinux and RHEL `dracut-network` brings them.
 
-`mdadm` has to be installed on the system the initramfs is built on. Without it `dracut` stops with `dracut module 'incubator' depends on 'mdraid', which can't be installed`. Without the md udev rules the storage role fails with `mdadm: /dev/vdX is busy - skipping`.
+`mdadm` has to be installed on the system the initramfs is built on. Without it `dracut` stops with `dracut module 'incubator' depends on 'mdraid', which can't be installed`.
 
 >[!NOTE]
->These modules only provide the tools in the initramfs used for the install. For the installed system the [tuxifier](https://github.com/Geertsky/tuxifier) role installs `cryptsetup` and `mdadm`, writes `/etc/crypttab` and `/etc/mdadm.conf` from the devices it created, and the kernel package builds the initramfs of the installed system, which selects the `crypt` and `mdraid` modules itself.
+>These modules only provide the tools in the initramfs used for the install. For the installed system the [tuxifier](https://github.com/Geertsky/tuxifier) role installs `cryptsetup` and `mdadm`, writes `/etc/crypttab` and `/etc/mdadm.conf` from the open LUKS devices and assembled md arrays, and the kernel package builds the initramfs of the installed system, which selects the `crypt` and `mdraid` modules itself.
 
 ### SSH access
 
@@ -96,7 +99,7 @@ For example, to give the initramfs the key of an Ansible controller without touc
 
 ```
 sudo sh -c 'umask 077; echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyOfTheController ansible@controller" >> /root/.ssh/dracut_authorized_keys'
-sudo dracut -NM -a "incubator" incubator-initramfs-$(uname -r).img $(uname -r)
+sudo dracut -NM -a "incubator" --kernel-cmdline "rd.auto rd.retry=18000 rd.timeout=0" incubator-initramfs-$(uname -r).img $(uname -r)
 sudo lsinitrd incubator-initramfs-$(uname -r).img | grep authorized_keys
 ```
 
@@ -118,12 +121,15 @@ The image is large, about 240 MB, because it contains the squashfs with the pyth
 | kernel argument | description                                                                                                                                                                    |
 |-----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 |`rd.neednet=1`   |The initial ramdisk execution requires network accessibility. The network is configured by dracut, so the standard dracut `ip=` arguments apply.                               |
-|`root=LABEL=root`|The `root` argument should be set to the device that contains the root filesystem after the install is finished. Use `LABEL=…` or a device path such as `/dev/vda2`. Other forms, such as `UUID=…`, are not supported: the wait for the device is only cancelled for these two.|
+|`root=LABEL=root`|The `root` argument should be set to the device that contains the root filesystem after the install is finished. The boot only continues when that device exists.|
+|`rd.auto`        |dracut assembles md RAID arrays, activates LVM volume groups and unlocks LUKS devices. Built into the image by the build command above.|
+|`rd.retry=18000` |How long, in seconds, dracut waits for the install to finish. After that it gives up and starts the emergency shell. Built into the image; a `rd.retry` on the kernel command line overrides it.|
+|`rd.timeout=0`   |systemd does not time out while waiting for the root device. Built into the image.|
 |`enforcing=0`    |`selinux` should be disabled during the install.                                                                                                                               |
 
 ### Console output
 
-The progress messages of the wait loop are written to `/dev/console`. The kernel connects `/dev/console` to the device of the **last** `console=` argument of the kernel command line, when the arguments are of different device types. Kernel messages appear on all of them. Put the console you watch last, for instance `console=tty0 console=ttyS0` to receive the messages on the serial console. Without a `console=` argument there may be no output.
+The progress messages of the wait hook are written to `/dev/console`. The kernel connects `/dev/console` to the device of the **last** `console=` argument of the kernel command line, when the arguments are of different device types. Kernel messages appear on all of them. Put the console you watch last, for instance `console=tty0 console=ttyS0` to receive the messages on the serial console. Without a `console=` argument there may be no output.
 
 ## Troubleshooting
 
@@ -136,7 +142,8 @@ The progress messages of the wait loop are written to `/dev/console`. The kernel
 | Ansible cannot connect | The network did not come up: `rd.neednet=1` is missing, or there is no dhcp or `ip=` configuration. | Check the boot arguments and the console. |
 | The console shows `Missing Conda squashfs image` or `Could not mount … on /local/conda/envs/python-nest` | The squashfs is not in the image, or the kernel modules `loop` and `squashfs` are missing, for instance in a host-only image. | Build the initramfs as described above, without host-only. |
 | No progress messages on the console | The messages go to the last `console=` argument, or there is none. | Put the console you watch last, see [Console output](#console-output). |
-| The storage role fails with `mdadm: /dev/vdX is busy - skipping` | The md udev rules are missing. | Build with the `mdraid` module, which the `incubator` module pulls in. |
+| Existing md arrays, volume groups or LUKS devices are not there | `rd.auto` is missing. | Build the image as described above, or add it to the kernel arguments. |
+| The machine drops to the dracut emergency shell during or after the install | `rd.retry` is too short, or the `root=` device does not exist. | See [Required boot arguments](#required-boot-arguments). |
 
 ## License
 

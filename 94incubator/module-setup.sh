@@ -62,12 +62,11 @@ install() {
   mkdir -p "${initdir}/local/conda/envs/python-nest"
   inst /etc/nsswitch.conf
 
-  inst_hook initqueue 05 "$moddir/defer-root-wait.sh"
   inst "${moddir}/python-nest.squashfs" "/local/conda/images/python-nest.squashfs"
   inst_hook initqueue 50 "$moddir/mount-conda-squashfs.sh"
 
-  # wait_for_ansible after python is mounted
-  inst_hook pre-mount 95 "$moddir/wait_for_ansible_finished.sh"
+  # wait for ansible in the initqueue, so that the initqueue keeps running the udev settled hooks (lvm_scan, crypt-run-generator)
+  inst_hook initqueue/finished 95 "$moddir/wait-for-ansible-initqueue.sh"
 
   # umount python-nest.squashfs
   inst_hook cleanup 05 "$moddir/umount-python-nest.sh"
