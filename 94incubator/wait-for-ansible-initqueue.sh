@@ -14,7 +14,9 @@ else
   : > /run/incubator-storage-ready
 fi
 
-now=$(awk '{print int($1)}' /proc/uptime)
+# no awk: the initramfs of version 8 has none
+read -r now _ < /proc/uptime
+now=${now%.*}
 last=$(cat /run/incubator-last-msg 2>/dev/null || echo 0)
 if [ $((now - last)) -ge 5 ]; then
   echo "$now" > /run/incubator-last-msg
